@@ -1,120 +1,130 @@
-# CyberDefenders – Tomcat Takeover Lab Writeup
+# CyberDefenders: Tomcat Takeover — CTF Write-up
 
-**Category:** Network Forensics  
-**Difficulty:** Easy  
-**Tools Used:** Wireshark, NetworkMiner  
-**Platform:** CyberDefenders  
-**Status:** Completed – 8/8 Questions
+In this challenge, we'll investigate a web server compromise involving an Apache Tomcat administration interface.
 
-## 1. Scenario
+The investigation takes us through several stages of an attack, starting with port scanning and service discovery, followed by directory enumeration, credential compromise, malicious WAR file deployment, and finally reverse shell activity.
 
-A suspicious activity alert was raised against a web server. The objective of this investigation was to analyze the provided PCAP file using Wireshark and NetworkMiner to identify potential reconnaissance, unauthorized administrative access, credential compromise, malicious file uploads, and reverse shell activity.
+I'll walk through how I approached each question, the Wireshark filters I used, and the evidence I found in the network traffic.
 
-The investigation focused on identifying the attacker's IP address, understanding the attack sequence, and determining how the attacker gained access to the Tomcat server.
+Let's get started!
 
-## 2. Investigation and Findings
+## Scenario Introduction
 
-### Q1. Identify the attacker's IP address
+A suspicious activity alert was raised against a web server, indicating potential unauthorized access and malicious activity.
 
-**Answer:** `14.0.0.120`
+As security analysts, our task is to investigate the captured network traffic, identify the attacker, and understand how the Tomcat server was compromised.
 
-I examined the TCP conversations in Wireshark using:
+The challenge provides a PCAP file containing the network activity. We'll primarily use **Wireshark** and **NetworkMiner** to inspect packets, analyze HTTP streams, and reconstruct the attack.
+
+Let's break down the investigation question by question.
+
+## The Questions
+
+### 1. Identifying the attacker's IP address
+
+The first question asks us to identify the IP address responsible for the suspicious activity.
+
+My first step was to examine TCP conversations in Wireshark.
+
+I navigated to:
 
 `Statistics → Conversations → TCP`
 
-I observed connections to multiple destination ports on the target server. The unusual variation and sequential pattern of destination ports indicated possible port scanning activity.
+By reviewing the connections and observing the unusual pattern of requests targeting multiple destination ports on the server, I identified the source IP responsible for the reconnaissance activity.
 
-The source IP responsible for initiating these connections was identified as `14.0.0.120`.
+**Finding:** `14.0.0.120`
 
-### Q2. Identify the attacker's country
+### 2. Identifying the attacker's country
 
-**Answer:** China
+Next, I needed to determine the geographical location associated with the attacker's IP address.
 
-Using an IP geolocation lookup, I identified the geographical origin associated with the attacker's IP address as China.
+Using an IP geolocation lookup, I investigated the source IP identified in the previous step.
 
-### Q3. Identify the web server administration port
+**Finding:** China
 
-**Answer:** `8080`
+### 3. Identifying the Tomcat administration port
 
-I filtered HTTP traffic originating from the attacker's IP:
+The next step was to identify the port hosting the Tomcat administration interface.
+
+I filtered HTTP traffic originating from the attacker using:
 
 `ip.src == 14.0.0.120 && http`
 
-By examining the destination ports of the HTTP requests, I identified port `8080` as the port hosting the Tomcat administration interface.
+By examining the HTTP requests and their destination ports, I identified the port associated with the Tomcat administration service.
 
-### Q4. Identify the directory enumeration tool
+**Finding:** `8080`
 
-**Answer:** Gobuster
+### 4. Identifying the directory enumeration tool
 
-I examined HTTP requests and responses, particularly requests that resulted in `404 Not Found` responses.
+Now that the web service was identified, I investigated how the attacker explored the web server for accessible directories and endpoints.
 
-By following the HTTP streams and inspecting the HTTP User-Agent header, I identified Gobuster as the tool used to enumerate directories and files on the web server.
+I examined HTTP requests and responses, particularly requests resulting in `404 Not Found` responses.
 
-### Q5. Identify the discovered administration directory
+By following the HTTP streams and inspecting the User-Agent header, I identified the directory enumeration tool used during reconnaissance.
 
-**Answer:** `/manager`
+**Finding:** Gobuster
+
+### 5. Identifying the discovered administration directory
+
+The next question asks us to identify the Tomcat administration directory discovered during enumeration.
 
 I filtered successful HTTP responses using:
 
 `http && http.response.code == 200`
 
-After reviewing the corresponding request URIs, I identified `/manager` as the discovered Tomcat administration directory.
+After correlating the responses with the corresponding request URIs, I identified the administration endpoint.
 
-### Q6. Identify the compromised credentials
+**Finding:** `/manager`
 
-**Answer:** `admin:tomcat`
+### 6. Identifying the compromised credentials
 
-I investigated HTTP authentication headers to identify the credentials used to access the administration interface.
+Next, I investigated the authentication traffic to determine which credentials were used to access the Tomcat administration interface.
 
-The captured traffic revealed successful authentication using the username `admin` and password `tomcat`.
+By inspecting the HTTP authentication headers and the corresponding traffic, I uncovered the credentials used during the attack.
 
-### Q7. Identify the malicious uploaded file
+**Finding:** `admin:tomcat`
 
-**Answer:** `JXQOZY.war`
+### 7. Identifying the malicious uploaded file
 
-I filtered HTTP POST requests originating from the attacker's IP:
+The investigation then moved towards identifying the file uploaded to the server.
+
+I filtered HTTP POST requests originating from the attacker using:
 
 `ip.src == 14.0.0.120 && http.request.method == "POST"`
 
-By following the HTTP stream and inspecting the uploaded file data, I identified the malicious WAR file named `JXQOZY.war`.
+By following the HTTP stream and inspecting the upload request, I identified the malicious WAR file.
+
+**Finding:** `JXQOZY.war`
 
 The upload indicated an attempt to deploy a malicious application on the Tomcat server.
 
-### Q8. Identify the reverse shell callback destination
+### 8. Identifying the reverse shell callback
 
-**Answer:** `14.0.0.120:443`
+Finally, I investigated the traffic associated with the reverse shell attempt.
 
-I examined TCP SYN-ACK traffic using:
+By examining the relevant TCP stream and inspecting the payload, I identified a shell redirection pattern involving `/dev/tcp/`.
 
-`ip.src == 14.0.0.120 && tcp.flags == 0x012`
+This revealed the destination used for the reverse shell callback.
 
-By following the relevant TCP stream, I identified the reverse shell connection details. The payload contained a `/dev/tcp/` redirection that revealed the callback destination.
+**Finding:** `14.0.0.120:443`
 
-The compromised server attempted to establish a reverse shell connection to the attacker's machine at `14.0.0.120` on port `443`.
+## Attack Timeline
 
-## 3. Attack Timeline
+By correlating the findings from the investigation, we can reconstruct the attack sequence:
 
-The investigation revealed the following attack sequence:
+1. **Reconnaissance:** The attacker scanned the server for accessible ports.
+2. **Service Discovery:** The Tomcat administration service was identified on port 8080.
+3. **Directory Enumeration:** Gobuster was used to discover the `/manager` endpoint.
+4. **Credential Compromise:** The attacker authenticated using `admin:tomcat`.
+5. **Malicious Deployment:** A WAR file named `JXQOZY.war` was uploaded.
+6. **Reverse Shell:** The compromised server attempted to establish an outbound connection to the attacker.
 
-1. **Reconnaissance:** The attacker scanned multiple ports on the target server.
-2. **Service Discovery:** The attacker identified the Tomcat administration service running on port 8080.
-3. **Directory Enumeration:** Gobuster was used to discover hidden directories, including `/manager`.
-4. **Credential Access:** The attacker successfully authenticated using `admin:tomcat`.
-5. **Execution:** A malicious WAR file named `JXQOZY.war` was uploaded to the server.
-6. **Command and Control:** The malicious payload attempted to establish a reverse shell connection to `14.0.0.120:443`.
+## Conclusion
 
-## 4. Key Security Observations
+This challenge demonstrated how network traffic analysis can help reconstruct a web server compromise, from initial reconnaissance to malicious application deployment and reverse shell activity.
 
-- Exposing administrative interfaces to untrusted networks increases the attack surface.
-- Default or weak credentials can allow unauthorized administrative access.
-- Directory enumeration can reveal sensitive application endpoints.
-- Unrestricted WAR deployment can allow attackers to execute malicious code on a Tomcat server.
-- Outbound connections should be monitored to detect potential reverse shell activity.
+By using Wireshark's display filters, TCP conversations, and HTTP stream analysis, I was able to identify the attacker, uncover the enumeration tool, determine the compromised credentials, and trace the reverse shell attempt.
 
-## 5. Conclusion
+The biggest takeaway was how correlating different network events can help uncover the bigger picture of an attack.
 
-This investigation demonstrated how network traffic analysis can reveal a complete web server compromise attempt, from initial reconnaissance to malicious application deployment and reverse shell communication.
-
-Using Wireshark's display filters, TCP conversations, HTTP streams, and packet inspection, I was able to reconstruct the attack sequence and identify the attacker's infrastructure, enumeration tool, compromised credentials, malicious payload, and callback destination.
-
-**Key Learning:** Network forensics is not just about examining individual packets. Correlating multiple network events helps reconstruct an attacker's actions and understand how a server was compromised.
+Thanks for reading! Happy hunting, and keep learning something new with every CTF.
